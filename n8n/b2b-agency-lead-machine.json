@@ -1,0 +1,169 @@
+{
+  "name": "B2B Agency Lead Machine (Apify gamil-labs Suite -> Google Sheets & Gmail Drafts)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [1],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "trigger-weekly",
+      "name": "Every Monday 8:00 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Replace these sample domains or connect an Apify Google Maps Scraper node before this node.\nreturn [\n  { json: { urls: ['https://example-clinic.nl', 'https://linear.app', 'https://vercel.com'] } }\n];"
+      },
+      "id": "seed-domains",
+      "name": "Target Business Domains",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/gamil-labs~website-lead-enricher-auditor/run-sync-get-dataset-items",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "token",
+              "value": "={{ $env.APIFY_API_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"urls\": {{ JSON.stringify($json.urls) }},\n  \"maxPagesPerSite\": 2,\n  \"minOpportunityScore\": 30,\n  \"includeOnlyWithEmail\": true\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "apify-website-auditor",
+      "name": "Apify: Website Lead Enricher & Auditor",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.redesignOpportunityScore }}",
+              "operation": "largerEqual",
+              "value2": 35
+            }
+          ]
+        }
+      },
+      "id": "filter-hot-leads",
+      "name": "Filter Hot Leads (Score >= 35)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/gamil-labs~b2b-buying-signals-tech-enricher/run-sync-get-dataset-items",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "token",
+              "value": "={{ $env.APIFY_API_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"urls\": [\"{{ $json.finalUrl || $json.inputUrl }}\"],\n  \"checkCareersPage\": true,\n  \"checkChangelogOrBlog\": true\n}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "id": "apify-buying-signals",
+      "name": "Apify: B2B Buying Signals & Tech Stack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 220]
+    },
+    {
+      "parameters": {
+        "jsCode": "const audit = $('Filter Hot Leads (Score >= 35)').item.json;\nconst signals = $input.item.json;\n\nconst subject = `Quick website observation for ${audit.domain}`;\nconst body = [\n  `Hi team,`,\n  ``,\n  `${audit.outreachHook}`,\n  signals.outboundTriggerSummary ? `Also saw: ${signals.outboundTriggerSummary}` : '',\n  ``,\n  `Detected quick wins:`,\n  ...(audit.auditIssues || []).slice(0, 3).map(i => `- ${i}`),\n  ``,\n  `Happy to send over a 2-minute live redesign preview if useful — just reply yes.`,\n].filter(Boolean).join('\\n');\n\nreturn [{\n  json: {\n    domain: audit.domain,\n    to: audit.primaryEmail,\n    phone: audit.primaryPhone,\n    cms: audit.cmsDetected,\n    opportunityScore: audit.redesignOpportunityScore,\n    buyingIntentScore: signals.buyingIntentScore || 0,\n    isHiring: Boolean(signals.isHiring),\n    atsPlatform: signals.atsPlatform || '',\n    adPixels: (signals.adPixelsActive || []).join(', '),\n    subject,\n    body\n  }\n}];"
+      },
+      "id": "format-outreach",
+      "name": "Compose Personalized Outreach",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1360, 220]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "sendTo": "={{ $json.to }}"
+        }
+      },
+      "id": "gmail-create-draft",
+      "name": "Gmail: Create Outreach Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1600, 220]
+    }
+  ],
+  "connections": {
+    "Every Monday 8:00 AM": {
+      "main": [
+        [{ "node": "Target Business Domains", "type": "main", "index": 0 }]
+      ]
+    },
+    "Target Business Domains": {
+      "main": [
+        [{ "node": "Apify: Website Lead Enricher & Auditor", "type": "main", "index": 0 }]
+      ]
+    },
+    "Apify: Website Lead Enricher & Auditor": {
+      "main": [
+        [{ "node": "Filter Hot Leads (Score >= 35)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Filter Hot Leads (Score >= 35)": {
+      "main": [
+        [{ "node": "Apify: B2B Buying Signals & Tech Stack", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Apify: B2B Buying Signals & Tech Stack": {
+      "main": [
+        [{ "node": "Compose Personalized Outreach", "type": "main", "index": 0 }]
+      ]
+    },
+    "Compose Personalized Outreach": {
+      "main": [
+        [{ "node": "Gmail: Create Outreach Draft", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

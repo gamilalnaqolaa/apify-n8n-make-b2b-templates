@@ -1,0 +1,136 @@
+{
+  "name": "Weekly SaaS Competitor Pricing Change Monitor (Apify gamil-labs -> Slack / Email Alert)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [1],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "weekly-trigger",
+      "name": "Every Monday 9:00 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add your competitors' root domains or /pricing URLs here\nreturn [{\n  json: {\n    urls: [\n      'https://linear.app/pricing',\n      'https://apify.com/pricing',\n      'https://vercel.com/pricing'\n    ]\n  }\n}];"
+      },
+      "id": "competitor-list",
+      "name": "Competitor Pricing URLs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/gamil-labs~saas-pricing-intelligence-monitor/run-sync-get-dataset-items",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "token",
+              "value": "={{ $env.APIFY_API_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"urls\": {{ JSON.stringify($json.urls) }},\n  \"maxConcurrency\": 10\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "apify-pricing-monitor",
+      "name": "Apify: SaaS Pricing Monitor",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Compares current pricingFingerprintHash against workflow static data\nconst staticData = $getWorkflowStaticData('global');\nstaticData.hashes = staticData.hashes || {};\n\nconst changed = [];\nfor (const item of $input.all()) {\n  const d = item.json;\n  if (!d.domain || !d.pricingFingerprintHash) continue;\n  const prev = staticData.hashes[d.domain];\n  const isChanged = Boolean(prev && prev !== d.pricingFingerprintHash);\n  const isFirstSeen = !prev;\n  staticData.hashes[d.domain] = d.pricingFingerprintHash;\n  if (isChanged || isFirstSeen) {\n    changed.push({\n      json: {\n        eventType: isFirstSeen ? 'BASELINE_CAPTURED' : 'PRICING_CHANGED',\n        domain: d.domain,\n        pricingUrl: d.pricingUrl,\n        previousHash: prev || null,\n        newHash: d.pricingFingerprintHash,\n        motionType: d.motionType,\n        minPrice: d.minPrice,\n        maxPrice: d.maxPrice,\n        currency: d.primaryCurrency,\n        tiers: (d.tierNames || []).join(', '),\n        executiveSummary: d.executiveSummary,\n        checkedAt: d.checkedAt\n      }\n    });\n  }\n}\nreturn changed;"
+      },
+      "id": "diff-hashes",
+      "name": "Detect Pricing Hash Changes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.eventType }}",
+              "operation": "equals",
+              "value2": "PRICING_CHANGED"
+            }
+          ]
+        }
+      },
+      "id": "only-real-changes",
+      "name": "Only Alert on Price Changes",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1140, 300]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "subject": "=Competitor Pricing Changed: {{ $json.domain }}",
+        "emailType": "text",
+        "message": "=Competitor pricing change detected on {{ $json.domain }}\n\nURL: {{ $json.pricingUrl }}\nSummary: {{ $json.executiveSummary }}\nTiers: {{ $json.tiers }}\nRange: {{ $json.currency }} {{ $json.minPrice }} - {{ $json.maxPrice }}\nOld Hash: {{ $json.previousHash }}\nNew Hash: {{ $json.newHash }}\nChecked At: {{ $json.checkedAt }}",
+        "options": {}
+      },
+      "id": "email-alert",
+      "name": "Send Competitor Price Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1380, 220]
+    }
+  ],
+  "connections": {
+    "Every Monday 9:00 AM": {
+      "main": [
+        [{ "node": "Competitor Pricing URLs", "type": "main", "index": 0 }]
+      ]
+    },
+    "Competitor Pricing URLs": {
+      "main": [
+        [{ "node": "Apify: SaaS Pricing Monitor", "type": "main", "index": 0 }]
+      ]
+    },
+    "Apify: SaaS Pricing Monitor": {
+      "main": [
+        [{ "node": "Detect Pricing Hash Changes", "type": "main", "index": 0 }]
+      ]
+    },
+    "Detect Pricing Hash Changes": {
+      "main": [
+        [{ "node": "Only Alert on Price Changes", "type": "main", "index": 0 }]
+      ]
+    },
+    "Only Alert on Price Changes": {
+      "main": [
+        [{ "node": "Send Competitor Price Alert", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
